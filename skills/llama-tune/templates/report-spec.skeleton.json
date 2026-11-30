@@ -1,0 +1,62 @@
+{
+  "_readme": "Minimal renderable spec. Normally you do NOT write this by hand - run scripts/build_report_spec.py to generate it from JSONL, then only edit the prose (title/subtitle/meta/verdict/footer). Full schema: python scripts/make_report.py --spec-example",
+
+  "title": "llama.cpp 全参数实测 <br>GPU · MODEL",
+  "subtitle": "EDIT ME · one sentence: where the bottleneck is and which single lever actually moved throughput.",
+  "meta": [
+    "BENCH DATE YYYY-MM-DD",
+    "GPU MODEL · VRAM · bandwidth",
+    "CPU MODEL · RAM",
+    "LLAMA.CPP BUILD · weight size · dense/MoE · layers",
+    "METHOD coordinate descent (passes=2) · same-batch comparison · 3%/5% noise gate"
+  ],
+  "readout": {
+    "big": "0.0",
+    "unit": "t/s · best config server-level generation speed",
+    "dl": [
+      ["best speculative config", "--spec-type draft-mtp --spec-draft-n-max 2"],
+      ["no-spec same-batch control", "0.00 t/s"],
+      ["gain (same batch)", "+0.0%"],
+      ["clean bench final_base", "EDIT ME"],
+      ["final server command", "EDIT ME"]
+    ],
+    "cap": "EDIT ME · theoretical ceiling and achieved bandwidth."
+  },
+  "tables": [
+    {
+      "id": "coverage",
+      "h2": "参数覆盖矩阵（验收表）",
+      "lead": "Every parameter is marked measured / not-applicable / build-unsupported / server-only.",
+      "head": ["类别", "参数", "简写", "测试层级", "状态", "判定/幅度", "备注"],
+      "rows": [],
+      "note": "Acceptance gate: zero rows with status 未覆盖."
+    }
+  ],
+  "verdict": {
+    "h2": "结论与最佳参数组合",
+    "items": [
+      "EDIT ME · bandwidth ceiling / achieved bandwidth / hit rate.",
+      "EDIT ME · full GPU offload and KV placement.",
+      "EDIT ME · speculative decoding gain - ALWAYS computed against the same-batch control.",
+      "EDIT ME · KV precision chosen by VRAM budget, not by short-prompt peak VRAM.",
+      "EDIT ME · list the noise axes and why their values were chosen for stability."
+    ],
+    "commands": "EDIT ME · llama server -m ... --host 127.0.0.1 --port 8080"
+  },
+  "footer": "EDIT ME · disclose cross-batch drift, the same-batch control used, and that server_stages (n_predict=96) and ab_test (300) absolute t/s are NOT comparable.",
+
+  "launch": {
+    "_readme": "This block feeds make_launchers.py. command MUST equal the concatenation of groups; make_launchers.py regenerates .bat/.ps1/.sh from it so they never drift. exe uses the unified `llama` CLI (llama.exe on Windows); standalone llama-server paths also work.",
+    "exe": "llama",
+    "model": "REPLACE_ME/model.gguf",
+    "mmproj": "REPLACE_ME/mmproj.gguf",
+    "command": "llama server -m \"REPLACE_ME/model.gguf\" --mmproj \"REPLACE_ME/mmproj.gguf\" -ngl 999 -fa on -c 32768 -np 1 -t 8 -tb 8 -b 2048 -ub 512 -ctk q8_0 -ctv q8_0 --jinja --alias tuned --host 127.0.0.1 --port 8080",
+    "groups": [
+      ["GPU 卸载 / 上下文", ["-ngl", "999", "-fa", "on", "-c", "32768", "-np", "1"]],
+      ["线程 / 批处理", ["-t", "8", "-tb", "8", "-b", "2048", "-ub", "512"]],
+      ["KV cache", ["-ctk", "q8_0", "-ctv", "q8_0"]],
+      ["服务 / 投机解码", ["--jinja", "--alias", "tuned"]],
+      ["监听", ["--host", "127.0.0.1", "--port", "8080"]]
+    ]
+  }
+}

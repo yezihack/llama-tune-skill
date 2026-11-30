@@ -1,0 +1,69 @@
+{
+  "_readme": "Full-surface bench plan for iterative_tune.py. Replace the model path; exe defaults to the unified `llama` CLI and is auto-installed if missing (llama.exe on Windows). On a single GPU keep -mg OUT of the sweep stages (see the probe at the end): sweeping it once adopted a bogus -mg 1 via drift and poisoned every later stage.",
+
+  "exe": "llama",
+  "model": "REPLACE_ME/model.gguf",
+  "base": "-ngl 99 -fa off -b 2048 -ub 512 -t 8 -ctk f16 -ctv f16 --poll 50 -lm auto -sm layer -mg 0 -C 0x0 --cpu-strict 0 -nkvo 0 -lzm auto --repack 1 -nopo 0 --no-host 0 -embd 0",
+  "p": 1024,
+  "n": 96,
+  "r": 2,
+  "passes": 2,
+
+  "stages": [
+    { "axis": "ngl", "values": [0, 20, 28, 32, 99], "pick": "tg", "p": 512, "n": 32, "r": 1, "skip_if_noise": false },
+    { "axis": "fa", "values": ["off", "on"], "pick": "pp", "skip_if_noise": false },
+    { "axis": "ctk", "values": ["f16", "q8_0", "q4_0"], "pick": "tg", "skip_if_noise": false },
+    { "axis": "ctv", "values": ["f16", "q8_0", "q4_0"], "pick": "tg", "skip_if_noise": false },
+
+    { "axis": "b", "values": [512, 1024, 2048, 4096, 8192], "pick": "pp", "p": 4096, "n": 0, "r": 2, "skip_if_noise": false },
+    { "axis": "ub", "values": [128, 256, 512, 768, 1024, 2048], "pick": "pp", "p": 4096, "n": 0, "r": 2, "skip_if_noise": false },
+
+    { "axis": "t", "values": [4, 6, 8, 10, 14, 20], "pick": "tg" },
+    { "axis": "poll", "values": [0, 25, 50, 75, 100], "pick": "tg" },
+    { "axis": "C", "values": ["0x0", "0x3f", "0xfff", "0xff000", "0xfffff"], "pick": "tg" },
+    { "axis": "cpu_strict", "values": [0, 1], "pick": "tg", "set": {"-C": "0xfff"} },
+
+    { "axis": "nkvo", "values": [0, 1], "pick": "tg" },
+    { "axis": "load", "values": ["auto", "none", "mmap", "mlock", "mmap+mlock", "dio"], "pick": "tg" },
+    { "axis": "lzm", "values": ["auto", "on", "off"], "pick": "tg" },
+    { "axis": "repack", "values": [0, 1], "pick": "tg" },
+    { "axis": "nopo", "values": [0, 1], "pick": "tg" },
+    { "axis": "no_host", "values": [0, 1], "pick": "tg" },
+    { "axis": "embd", "values": [0, 1], "pick": "tg" },
+
+    { "axis": "sm", "values": ["none", "layer"], "pick": "tg" },
+    { "axis": "d", "values": [0, 4096, 8192, 16384, 32768], "pick": "pp", "p": 512, "n": 32, "r": 1 },
+
+    { "type": "global", "label": "no-warmup", "pick": "tg", "rounds": 2, "p": 512, "n": 64,
+      "variants": [
+        {"name": "warmup-on", "args": ""},
+        {"name": "no-warmup", "args": "--no-warmup"}
+      ] },
+    { "type": "global", "label": "numa", "pick": "tg", "rounds": 2, "p": 512, "n": 64,
+      "variants": [
+        {"name": "numa-off", "args": ""},
+        {"name": "numa-distribute", "args": "--numa distribute"}
+      ] },
+    { "type": "global", "label": "prio", "pick": "tg", "rounds": 2, "p": 512, "n": 64,
+      "variants": [
+        {"name": "prio-0", "args": "--prio 0"},
+        {"name": "prio-2", "args": "--prio 2"}
+      ] },
+    { "type": "global", "label": "fit-target", "pick": "tg", "rounds": 2, "p": 512, "n": 64,
+      "variants": [
+        {"name": "fit-off", "args": ""},
+        {"name": "fit-1024", "args": "-fitt 1024 -fitc 4096"}
+      ] },
+
+    { "type": "probe", "label": "main-gpu 1 (1 GPU)", "set": {"-mg": "1"}, "p": 256, "n": 16 },
+    { "type": "probe", "label": "split-mode row (1 GPU)", "set": {"-sm": "row"}, "p": 256, "n": 16 },
+    { "type": "probe", "label": "split-mode tensor (1 GPU)", "set": {"-sm": "tensor"}, "p": 256, "n": 16 },
+    { "type": "probe", "label": "tensor-split 0.7,0.3 (1 GPU)", "set": {"-ts": "0.7,0.3"}, "p": 256, "n": 16 },
+    { "type": "probe", "label": "--mul-mat-q (build)", "args": "--mul-mat-q", "p": 256, "n": 16 },
+    { "type": "probe", "label": "--mmap-threshold (build)", "args": "--mmap-threshold 1048576", "p": 256, "n": 16 },
+    { "type": "probe", "label": "legacy --mlock (build)", "args": "--mlock", "p": 256, "n": 16 },
+    { "type": "probe", "label": "legacy --no-mmap (build)", "args": "--no-mmap", "p": 256, "n": 16 },
+    { "type": "probe", "label": "-ncmoe on dense (MoE-only)", "set": {"-ncmoe": "4"}, "p": 256, "n": 16 },
+    { "type": "probe", "label": "override-tensor experts on dense", "set": {"-ot": ".exps.=CPU"}, "p": 256, "n": 16 }
+  ]
+}

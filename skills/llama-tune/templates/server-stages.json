@@ -1,0 +1,59 @@
+{
+  "_readme": "41 server-level stages. 'base' omitted -> config.json base is used. Adapt -t / -c / KV values to the target machine. spec-none MUST stay adjacent to the spec group (same-batch control). The 4 probe stages intentionally fail on builds that removed those flags - that is the expected result.",
+  "stages": [
+    {"label": "base-q8-32768", "group": "baseline", "extra": "", "rounds": 2},
+
+    {"label": "tb-4",  "group": "tb", "extra": "-tb 4"},
+    {"label": "tb-8",  "group": "tb", "extra": "-tb 8"},
+    {"label": "tb-14", "group": "tb", "extra": "-tb 14"},
+
+    {"label": "np-1", "group": "np", "base": "-ngl 999 -fa on -c 32768 -t 8 -b 2048 -ub 512 -ctk q8_0 -ctv q8_0 --jinja --alias tuned", "extra": "-np 1"},
+    {"label": "np-2", "group": "np", "base": "-ngl 999 -fa on -c 32768 -t 8 -b 2048 -ub 512 -ctk q8_0 -ctv q8_0 --jinja --alias tuned", "extra": "-np 2"},
+    {"label": "np-4", "group": "np", "base": "-ngl 999 -fa on -c 32768 -t 8 -b 2048 -ub 512 -ctk q8_0 -ctv q8_0 --jinja --alias tuned", "extra": "-np 4"},
+
+    {"label": "ctx-8192",  "group": "ctx", "base": "-ngl 999 -fa on -np 1 -t 8 -b 2048 -ub 512 -ctk q8_0 -ctv q8_0 --jinja --alias tuned", "extra": "-c 8192"},
+    {"label": "ctx-32768", "group": "ctx", "base": "-ngl 999 -fa on -np 1 -t 8 -b 2048 -ub 512 -ctk q8_0 -ctv q8_0 --jinja --alias tuned", "extra": "-c 32768"},
+    {"label": "ctx-65536", "group": "ctx", "base": "-ngl 999 -fa on -np 1 -t 8 -b 2048 -ub 512 -ctk q8_0 -ctv q8_0 --jinja --alias tuned", "extra": "-c 65536"},
+
+    {"label": "fa-off-f16KV", "group": "fa", "base": "-ngl 999 -c 32768 -np 1 -t 8 -b 2048 -ub 512 -ctk f16 -ctv f16 --jinja --alias tuned", "extra": "-fa off", "rounds": 2},
+    {"label": "fa-on-f16KV",  "group": "fa", "base": "-ngl 999 -c 32768 -np 1 -t 8 -b 2048 -ub 512 -ctk f16 -ctv f16 --jinja --alias tuned", "extra": "-fa on", "rounds": 2},
+
+    {"label": "kv-f16-f16", "group": "kv", "base": "-ngl 999 -fa on -c 32768 -np 1 -t 8 -b 2048 -ub 512 --jinja --alias tuned", "extra": "-ctk f16 -ctv f16", "rounds": 2},
+    {"label": "kv-q8-q8",   "group": "kv", "base": "-ngl 999 -fa on -c 32768 -np 1 -t 8 -b 2048 -ub 512 --jinja --alias tuned", "extra": "-ctk q8_0 -ctv q8_0", "rounds": 2},
+    {"label": "kv-q8-q4",   "group": "kv", "base": "-ngl 999 -fa on -c 32768 -np 1 -t 8 -b 2048 -ub 512 --jinja --alias tuned", "extra": "-ctk q8_0 -ctv q4_0"},
+
+    {"label": "bu-2048-512", "group": "bu", "base": "-ngl 999 -fa on -c 32768 -np 1 -t 8 -ctk q8_0 -ctv q8_0 --jinja --alias tuned", "extra": "-b 2048 -ub 512", "rounds": 2},
+    {"label": "bu-4096-512", "group": "bu", "base": "-ngl 999 -fa on -c 32768 -np 1 -t 8 -ctk q8_0 -ctv q8_0 --jinja --alias tuned", "extra": "-b 4096 -ub 512"},
+    {"label": "bu-4096-768", "group": "bu", "base": "-ngl 999 -fa on -c 32768 -np 1 -t 8 -ctk q8_0 -ctv q8_0 --jinja --alias tuned", "extra": "-b 4096 -ub 768"},
+
+    {"label": "lm-none",  "group": "lm", "extra": "-lm none"},
+    {"label": "lm-mmap",  "group": "lm", "extra": "-lm mmap"},
+    {"label": "lm-mlock", "group": "lm", "extra": "-lm mlock"},
+
+    {"label": "affinity-Cr-0-7",  "group": "affinity", "base": "-ngl 999 -fa on -c 32768 -np 1 -b 2048 -ub 512 -ctk q8_0 -ctv q8_0 --jinja --alias tuned", "extra": "-Cr 0-7 -t 8"},
+    {"label": "affinity-Cr-0-13", "group": "affinity", "base": "-ngl 999 -fa on -c 32768 -np 1 -b 2048 -ub 512 -ctk q8_0 -ctv q8_0 --jinja --alias tuned", "extra": "-Cr 0-13 -t 14 --cpu-strict-batch 1"},
+
+    {"label": "warmup-on",  "group": "warmup", "extra": "", "rounds": 2},
+    {"label": "warmup-off", "group": "warmup", "extra": "--no-warmup", "rounds": 2},
+
+    {"label": "poll-0",   "group": "poll", "extra": "--poll 0"},
+    {"label": "poll-100", "group": "poll", "extra": "--poll 100"},
+
+    {"label": "fit-manual", "group": "fit", "base": "-fa on -np 1 -t 8 -b 2048 -ub 512 -ctk q8_0 -ctv q8_0 --jinja --alias tuned", "extra": "-ngl 999 -c 32768"},
+    {"label": "fit-auto",   "group": "fit", "base": "-fa on -np 1 -t 8 -b 2048 -ub 512 -ctk q8_0 -ctv q8_0 --jinja --alias tuned", "extra": "--fit on -fitt 1024 -fitc 4096"},
+
+    {"label": "spec-none",        "group": "spec", "extra": "--spec-type none", "rounds": 2},
+    {"label": "spec-ngram-cache", "group": "spec", "extra": "--spec-type ngram-cache", "rounds": 2},
+    {"label": "spec-mtp-n1", "group": "spec", "extra": "--spec-type draft-mtp --spec-draft-n-max 1"},
+    {"label": "spec-mtp-n2", "group": "spec", "extra": "--spec-type draft-mtp --spec-draft-n-max 2", "rounds": 2},
+    {"label": "spec-mtp-n3", "group": "spec", "extra": "--spec-type draft-mtp --spec-draft-n-max 3"},
+    {"label": "spec-mtp-n4", "group": "spec", "extra": "--spec-type draft-mtp --spec-draft-n-max 4"},
+    {"label": "spec-mtp-n5", "group": "spec", "extra": "--spec-type draft-mtp --spec-draft-n-max 5"},
+    {"label": "spec-mtp-n6", "group": "spec", "extra": "--spec-type draft-mtp --spec-draft-n-max 6"},
+
+    {"label": "probe-mul-mat-q",       "group": "probe", "extra": "--mul-mat-q", "start_timeout": 30},
+    {"label": "probe-mmap-threshold",  "group": "probe", "extra": "--mmap-threshold 1048576", "start_timeout": 30},
+    {"label": "probe-legacy-mlock",    "group": "probe", "extra": "--mlock", "start_timeout": 30},
+    {"label": "probe-legacy-no-mmap",  "group": "probe", "extra": "--no-mmap", "start_timeout": 30}
+  ]
+}

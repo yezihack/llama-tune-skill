@@ -1,0 +1,32 @@
+{
+  "name": "@yezihack/llama-tune-skills",
+  "version": "0.1.0",
+  "description": "Quick installer for the llama-tune Agent Skill across mainstream coding agents.",
+  "type": "module",
+  "bin": {
+    "llama-tune-skills": "bin/llama-tune-skills.mjs"
+  },
+  "files": [
+    "bin/",
+    "skills/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "skills:list": "node bin/llama-tune-skills.mjs list",
+    "skills:check": "node bin/llama-tune-skills.mjs list --json"
+  },
+  "keywords": [
+    "agent-skills",
+    "llama.cpp",
+    "llama-server",
+    "gguf",
+    "benchmark",
+    "codebuddy",
+    "workbuddy",
+    "deepseek-harness"
+  ],
+  "license": "MIT"
+}

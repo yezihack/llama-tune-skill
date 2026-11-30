@@ -1,0 +1,44 @@
+{
+  "_readme": "Copy to the working directory and replace every REPLACE_ME path. All orchestration scripts read this file via --config.",
+
+  "exe_server": "llama",
+  "exe_bench": "llama",
+  "model": "REPLACE_ME/model.gguf",
+  "mmproj": "REPLACE_ME/mmproj.gguf",
+
+  "base": "-ngl 999 -fa on -c 32768 -np 1 -t 8 -b 2048 -ub 512 -ctk q8_0 -ctv q8_0 --jinja --alias tuned",
+
+  "port": 8099,
+  "n_predict": 96,
+  "rounds": 1,
+  "start_timeout": 180,
+  "seed": 42,
+  "python": "",
+
+  "_notes": [
+    "python empty = use the interpreter running run_ab.py (sys.executable); set an absolute path only if a different interpreter is needed.",
+    "exe_server / exe_bench use the unified `llama` CLI (llama.exe on Windows); scripts add the `server` / `bench` subcommand automatically. Absolute paths to standalone llama-server / llama-bench binaries also work.",
+    "If no llama binary is on PATH, the scripts run the official installer: curl -LsSf https://llama.app/install.sh | sh (Linux/macOS) or irm https://llama.app/install.ps1 | iex (Windows PowerShell).",
+    "mmproj is optional; if the measurements load it, keep it in the final command so the VRAM numbers stay comparable.",
+    "port 8099 is used for both server_stages.py and the A/B run - they execute sequentially, never concurrently.",
+    "server_stages.py uses n_predict=96 while ab_test.py uses serve_bench's default 300. Absolute t/s between the two are NOT comparable; only within-batch A/B deltas are.",
+    "final is consumed by build_report_spec.py to build the launch block; override with --final-json.",
+    "The final block below is a CALIBRATION sample from one 4060 Ti + 9B Q8_0 run, not a universal optimum. Replace every value with your own server-level measurements before delivery - especially -tb, -b/-ub and spec_extra."
+  ],
+
+  "final": {
+    "ngl": "999",
+    "fa": "on",
+    "c": "32768",
+    "np": "1",
+    "t": "8",
+    "tb": "4",
+    "b": "2048",
+    "ub": "512",
+    "ctk": "q8_0",
+    "ctv": "q8_0",
+    "spec_extra": "--spec-type draft-mtp --spec-draft-n-max 2",
+    "host": "127.0.0.1",
+    "port": "8080"
+  }
+}
