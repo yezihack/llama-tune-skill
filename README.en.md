@@ -33,7 +33,7 @@ Skill name: llama-tune
 ## 1.3. Requirements
 
 - Skill: no extra Python dependencies; standard library only.
-- Installer: Node.js 18+, no third-party dependencies.
+- Installer: Node.js 18+, no third-party dependencies; install it from [nodejs.org](https://nodejs.org/zh-cn/download) if needed.
 - If the `llama` binary is missing, the scripts install it automatically for your platform.
 
 ## 1.4. License

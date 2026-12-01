@@ -33,7 +33,7 @@ npx -y skills add yezihack/llama-tune-skill --skill llama-tune
 ## 1.3. 环境要求
 
 - 技能本身：无额外 Python 依赖，仅使用 Python 标准库。
-- 安装器：Node.js 18+，无第三方依赖。
+- 安装器：Node.js 18+，无第三方依赖；未安装可前往 [Node.js 下载页](https://nodejs.org/zh-cn/download)。
 - `llama` 二进制缺失时，脚本会按平台自动安装。
 
 ## 1.4. License
