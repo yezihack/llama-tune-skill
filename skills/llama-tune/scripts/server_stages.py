@@ -21,7 +21,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from serve_bench import measure  # noqa: E402
+from serve_bench import measure, with_ctx  # noqa: E402
 
 DEFAULTS = {
     "port": 8099,
@@ -66,6 +66,10 @@ def main():
     ap.add_argument("--logdir", default="server-logs")
     ap.add_argument("--only", default="", help="comma-separated label filters")
     ap.add_argument("--port", type=int, default=None)
+    ap.add_argument("--ctx-probe", default="",
+                    help="ctx-probe.json; use its best_ctx/max_ctx for every stage")
+    ap.add_argument("--force-ctx", type=int, default=0,
+                    help="override -c for every stage (wins over --ctx-probe)")
     a = ap.parse_args()
 
     cfg = dict(DEFAULTS)
@@ -79,16 +83,27 @@ def main():
         stages = [s for s in stages
                   if any(k in s.get("label", "") for k in filters)]
 
+    ctx_override = 0
+    if a.ctx_probe:
+        probe = load_json(a.ctx_probe) or {}
+        ctx_override = int(probe.get("best_ctx") or probe.get("max_ctx") or 0)
+    if a.force_ctx:
+        ctx_override = a.force_ctx
+
     os.makedirs(a.logdir, exist_ok=True)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)) or ".", exist_ok=True)
     preflight(cfg, port)
 
     t0 = time.time()
     print("stages: %d  port: %d  out: %s" % (len(stages), port, a.out), flush=True)
+    if ctx_override:
+        print("context override: -c %d (all stages)" % ctx_override, flush=True)
     with open(a.out, "a", encoding="utf-8") as out:
         for i, st in enumerate(stages, 1):
             label = st.get("label", "stage-%02d" % i)
             base = st.get("base", cfg.get("base", ""))
+            if ctx_override:
+                base = with_ctx(base, ctx_override)
             extra = st.get("extra", "")
             print("[%02d/%02d] %-38s %s" % (i, len(stages), label, extra),
                   flush=True)
@@ -105,6 +120,8 @@ def main():
             rec.update({"group": st.get("group", "misc"), "extra": extra,
                         "base": base,
                         "elapsed_sec": round(time.time() - ts, 1)})
+            if ctx_override:
+                rec["ctx_override"] = ctx_override
             out.write(json.dumps(rec, ensure_ascii=False) + "\n")
             out.flush()
             if "error" in rec:

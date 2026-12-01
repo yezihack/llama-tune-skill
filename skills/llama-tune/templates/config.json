@@ -23,13 +23,15 @@
     "port 8099 is used for both server_stages.py and the A/B run - they execute sequentially, never concurrently.",
     "server_stages.py uses n_predict=96 while ab_test.py uses serve_bench's default 300. Absolute t/s between the two are NOT comparable; only within-batch A/B deltas are.",
     "final is consumed by build_report_spec.py to build the launch block; override with --final-json.",
-    "The final block below is a CALIBRATION sample from one 4060 Ti + 9B Q8_0 run, not a universal optimum. Replace every value with your own server-level measurements before delivery - especially -tb, -b/-ub and spec_extra."
+    "The final block below is a CALIBRATION sample from one 4060 Ti + 9B Q8_0 run, not a universal optimum. Replace every value with your own server-level measurements before delivery - especially -tb, -b/-ub and spec_extra.",
+    "final.c = auto lets build_report_spec.py adopt ctx-probe.json best_ctx. Run serve_bench.py --probe-context BEFORE server_stages.py, then pass --ctx-probe ctx-probe.json to server_stages.py so every stage uses the same -c.",
+    "The base -c 32768 below is only the starting point for non-context sweeps; it is force-replaced by the probed value when --ctx-probe / --force-ctx is used."
   ],
 
   "final": {
     "ngl": "999",
     "fa": "on",
-    "c": "32768",
+    "c": "auto",
     "np": "1",
     "t": "8",
     "tb": "4",

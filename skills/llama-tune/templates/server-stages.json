@@ -1,5 +1,5 @@
 {
-  "_readme": "41 server-level stages. 'base' omitted -> config.json base is used. Adapt -t / -c / KV values to the target machine. spec-none MUST stay adjacent to the spec group (same-batch control). The 4 probe stages intentionally fail on builds that removed those flags - that is the expected result.",
+  "_readme": "41 server-level stages. 'base' omitted -> config.json base is used. Adapt -t / KV values to the target machine. Do NOT hand-edit the ctx group: run serve_bench.py --probe-context first, then pass --ctx-probe ctx-probe.json to server_stages.py so every stage (including ctx/np/KV) uses the probed -c. spec-none MUST stay adjacent to the spec group (same-batch control). The 4 probe stages intentionally fail on builds that removed those flags - that is the expected result.",
   "stages": [
     {"label": "base-q8-32768", "group": "baseline", "extra": "", "rounds": 2},
 

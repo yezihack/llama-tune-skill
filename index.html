@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="llama-tune：本地 GGUF 推理调优 Agent Skill。查看工作原理、安装方式，以及两份真实 llama-server 调优报告。">
+<meta name="theme-color" content="#E8EDF1">
+<title>llama-tune · 本地 GGUF 推理调优 Skill</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Saira:wght@300;500;700&family=IBM+Plex+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#E8EDF1; --panel:#FDFEFE; --ink:#12212B; --ink-2:#55676F;
+    --line:#C7D2D8; --tick:#9FB1BA;
+    --blue:#0B5FFF; --blue-soft:#D6E3FF;
+    --hot:#E8491D; --amber:#B87514;
+    --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+    --sans:"Noto Sans SC","Saira",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    --display:"Saira","Noto Sans SC",sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{
+    background:var(--bg);
+    background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);
+    background-size:64px 64px;
+    color:var(--ink);font-family:var(--sans);font-size:16px;line-height:1.75;
+    -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+  }
+  a{color:inherit}
+  ::selection{background:var(--blue-soft);color:var(--ink)}
+  :focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+  .skip-link{position:absolute;left:-9999px;top:0;background:var(--ink);color:#fff;padding:10px 16px;z-index:100}
+  .skip-link:focus{left:12px;top:12px}
+  .shell{max-width:1120px;margin:0 auto;padding:0 28px}
+
+  .topbar{border-bottom:1px solid var(--line);background:var(--bg);position:sticky;top:0;z-index:50}
+  .topbar .shell{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:68px}
+  .brand{display:flex;align-items:baseline;gap:12px;text-decoration:none}
+  .brand strong{font-family:var(--display);font-weight:700;font-size:20px;letter-spacing:-.02em}
+  .brand span{font-family:var(--mono);font-size:11px;letter-spacing:.16em;color:var(--ink-2)}
+  .nav{display:flex;align-items:center;gap:26px;flex-wrap:wrap}
+  .nav a{font-family:var(--mono);font-size:12px;letter-spacing:.06em;text-decoration:none;color:var(--ink-2);border-bottom:1px solid transparent;padding:2px 0}
+  .nav a:hover{color:var(--ink);border-bottom-color:var(--hot)}
+  .nav a.nav-cta{color:var(--ink);border-bottom-color:var(--ink)}
+
+  .hero{padding:88px 0 72px;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(280px,.65fr);gap:64px;align-items:end}
+  .kicker{font-family:var(--mono);font-size:12px;letter-spacing:.18em;color:var(--hot);margin-bottom:22px}
+  h1{font-family:var(--display);font-size:clamp(40px,5.6vw,68px);font-weight:700;line-height:1.12;letter-spacing:-.03em;text-wrap:balance;margin-bottom:24px}
+  h1 em{font-style:normal;color:var(--blue)}
+  .nowrap{white-space:nowrap}
+  .lede{font-size:17px;color:var(--ink-2);max-width:59ch;text-wrap:pretty}
+  .hero-meta{display:flex;gap:10px 28px;flex-wrap:wrap;margin-top:32px;font-family:var(--mono);font-size:12px;color:var(--ink-2)}
+  .hero-meta span::before{content:"";display:inline-block;width:7px;height:7px;background:var(--hot);margin-right:9px;vertical-align:1px}
+
+  .readout{background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--ink);padding:26px 28px}
+  .readout-title{font-family:var(--mono);font-size:11px;letter-spacing:.16em;color:var(--ink-2);padding-bottom:14px;border-bottom:1px dashed var(--line)}
+  .readout dl{display:grid;grid-template-columns:auto auto;gap:10px 18px;padding-top:18px;font-size:13.5px}
+  .readout dt{color:var(--ink-2)}
+  .readout dd{font-family:var(--mono);text-align:right;font-variant-numeric:tabular-nums}
+  .readout .accent{color:var(--hot);font-weight:600}
+  .readout-note{margin-top:18px;padding-top:12px;border-top:1px dashed var(--line);font-family:var(--mono);font-size:11px;line-height:1.6;color:var(--ink-2)}
+
+  section{padding:64px 0;border-top:1px solid var(--line)}
+  .section-head{display:flex;align-items:baseline;justify-content:space-between;gap:24px;flex-wrap:wrap;margin-bottom:36px}
+  .section-head h2{font-family:var(--display);font-size:clamp(26px,3.2vw,38px);font-weight:500;letter-spacing:-.01em;line-height:1.25}
+  .section-head h2::before{content:"";display:inline-block;width:12px;height:12px;background:var(--ink);margin-right:13px;vertical-align:2px}
+  .section-note{font-family:var(--mono);font-size:12px;color:var(--ink-2)}
+
+  .flow{list-style:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:2px solid var(--ink)}
+  .flow li{padding:24px 22px 8px 0;border-right:1px solid var(--line)}
+  .flow li:last-child{border-right:0}
+  .flow .num{font-family:var(--mono);font-size:12px;color:var(--hot);letter-spacing:.1em}
+  .flow h3{font-family:var(--display);font-size:19px;font-weight:700;margin:12px 0 8px;line-height:1.35}
+  .flow p{font-size:14px;color:var(--ink-2);text-wrap:pretty}
+  .flow .tag{display:inline-block;margin-top:16px;font-family:var(--mono);font-size:11px;letter-spacing:.04em;color:var(--ink-2);border:1px solid var(--tick);padding:2px 8px}
+
+  .reports{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+  .report{display:block;text-decoration:none;background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--ink);padding:30px 30px 26px;transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
+  .report:hover{transform:translateY(-3px);border-color:var(--hot);box-shadow:0 12px 28px rgba(18,33,43,.08)}
+  .report:focus-visible{outline-offset:4px}
+  .report-meta{display:flex;justify-content:space-between;gap:12px;font-family:var(--mono);font-size:11px;letter-spacing:.08em;color:var(--ink-2)}
+  .report h3{font-family:var(--display);font-size:clamp(22px,2.4vw,30px);font-weight:700;line-height:1.2;letter-spacing:-.01em;margin:20px 0 6px;word-break:break-word}
+  .report .scope{font-size:14px;color:var(--ink-2)}
+  .metric{display:flex;align-items:baseline;gap:10px;margin:26px 0 4px;padding:18px 0;border-top:1px dashed var(--line);border-bottom:1px dashed var(--line)}
+  .metric b{font-family:var(--mono);font-size:clamp(48px,6vw,72px);font-weight:600;line-height:1;letter-spacing:-.05em;color:var(--hot);font-variant-numeric:tabular-nums}
+  .metric span{font-family:var(--mono);font-size:13px;color:var(--ink-2)}
+  .facts{list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:8px 18px;margin:18px 0 20px}
+  .facts li{font-family:var(--mono);font-size:12.5px;color:var(--ink-2);border-left:2px solid var(--blue);padding-left:10px}
+  .facts li strong{color:var(--ink);font-weight:600}
+  .report p{font-size:14px;color:var(--ink-2);min-height:4.9em;text-wrap:pretty}
+  .report-cta{display:flex;justify-content:space-between;align-items:center;margin-top:22px;padding-top:14px;border-top:1px solid var(--line);font-family:var(--mono);font-size:12px;letter-spacing:.06em}
+  .report-cta b{font-weight:600;color:var(--hot)}
+  .report-cta span{font-size:18px;color:var(--hot)}
+
+  .install-grid{display:grid;grid-template-columns:280px minmax(0,1fr);gap:32px;align-items:start}
+  .install-grid > *{min-width:0}
+  .install-copy h3{font-family:var(--display);font-size:22px;font-weight:500;margin-bottom:10px}
+  .install-copy p{font-size:14px;color:var(--ink-2);margin-bottom:18px;text-wrap:pretty}
+  .install-copy a{font-family:var(--mono);font-size:12px;color:var(--blue);text-underline-offset:3px}
+  .tabs{display:flex;gap:0;border-bottom:1px solid var(--ink);margin-bottom:0}
+  .tab{appearance:none;background:transparent;border:0;border-bottom:3px solid transparent;margin-bottom:-1px;padding:10px 18px;font-family:var(--mono);font-size:12px;color:var(--ink-2);cursor:pointer}
+  .tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--hot);font-weight:600}
+  .code-panel{background:var(--ink);color:#DCE9F5;border:1px solid var(--ink);border-top:0;min-width:0}
+  .code-panel[hidden]{display:none}
+  .code-head{display:flex;justify-content:space-between;align-items:center;padding:10px 18px;border-bottom:1px solid rgba(220,233,245,.18);font-family:var(--mono);font-size:11px;letter-spacing:.08em;color:#7FA6C4}
+  .copy-btn{appearance:none;background:transparent;border:1px solid rgba(220,233,245,.35);color:#DCE9F5;font-family:var(--mono);font-size:11px;padding:3px 10px;cursor:pointer}
+  .copy-btn:hover{border-color:#DCE9F5}
+  .code-panel pre{max-width:100%;padding:22px 24px;overflow-x:auto;font-family:var(--mono);font-size:13px;line-height:1.9;white-space:pre;tab-size:2}
+  .code-panel pre code{font:inherit}
+  .code-comment{color:#7FA6C4}
+
+  .platforms{list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line)}
+  .platforms li{background:var(--panel);padding:12px 14px;font-family:var(--mono);font-size:12.5px;display:flex;justify-content:space-between;gap:10px}
+  .platforms li span{color:var(--ink-2);font-size:11px}
+  .platform-note{margin-top:16px;font-size:13px;color:var(--ink-2)}
+
+  footer{padding:34px 0 56px;border-top:1px solid var(--line);font-family:var(--mono);font-size:11.5px;color:var(--ink-2)}
+  footer .shell{display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap}
+  footer a{text-underline-offset:3px}
+
+  @media (max-width:960px){
+    .hero{grid-template-columns:1fr;gap:36px;padding-top:64px}
+    .flow{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .flow li:nth-child(2){border-right:0}
+    .flow li:nth-child(-n+2){border-bottom:1px solid var(--line)}
+    .install-grid{grid-template-columns:1fr}
+    .platforms{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
+  @media (max-width:640px){
+    body{background-size:48px 48px}
+    .shell{padding:0 18px}
+    .topbar .shell{min-height:60px;align-items:flex-start;flex-direction:column;gap:6px;padding-top:10px;padding-bottom:10px}
+    .nav{gap:16px}
+    .hero{padding:48px 0 52px}
+    h1{font-size:clamp(30px,8.6vw,38px)}
+    .lede{font-size:15.5px}
+    .reports{grid-template-columns:1fr}
+    .flow{grid-template-columns:1fr}
+    .flow li{border-right:0;border-bottom:1px solid var(--line);padding:20px 0}
+    .flow li:last-child{border-bottom:0}
+    .facts{grid-template-columns:1fr}
+    .platforms{grid-template-columns:1fr}
+    .code-panel pre{font-size:12px;padding:18px}
+    section{padding:48px 0}
+  }
+  @media (prefers-reduced-motion:reduce){
+    html{scroll-behavior:auto}
+    *{transition:none!important}
+  }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+
+<header class="topbar">
+  <div class="shell">
+    <a class="brand" href="#top"><strong>llama-tune</strong><span>AGENT SKILL</span></a>
+    <nav class="nav" aria-label="主导航">
+      <a href="#workflow">工作原理</a>
+      <a href="#reports">实测报告</a>
+      <a href="#install">安装</a>
+      <a href="#platforms">平台</a>
+      <a class="nav-cta" href="https://github.com/yezihack/llama-tune-skill">GitHub ↗</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="shell" id="top">
+    <div class="hero">
+      <div>
+        <p class="kicker">LOCAL GGUF INFERENCE TUNING · 2026</p>
+        <h1>把 <span class="nowrap">llama-server</span> 调优<br>变成<em>可复现</em>的实验</h1>
+        <p class="lede"><code>llama-tune</code> 按参数轴扫描 bench、迭代组合搜索、固定种子服务端验证，再用交替 A/B 排除桌面 GPU 噪声，最终交付可调启动命令与 HTML 报告。</p>
+        <div class="hero-meta">
+          <span>0 Python 依赖</span>
+          <span>Node.js 18+ 安装器</span>
+          <span>Windows / Linux / macOS</span>
+        </div>
+      </div>
+      <aside class="readout" aria-label="项目速览">
+        <div class="readout-title">SYSTEM READOUT / 项目速览</div>
+        <dl>
+          <dt>实测报告</dt><dd class="accent">02</dd>
+          <dt>官方 CLI 覆盖</dt><dd>52 agents</dd>
+          <dt>仓库安装器</dt><dd>dsh · workbuddy</dd>
+          <dt>技能目录</dt><dd>skills/llama-tune</dd>
+          <dt>文档同步</dt><dd>2026-12-01</dd>
+        </dl>
+        <div class="readout-note">数据来源：GitHub main 分支 README.md 与 docs/ 下的两份报告。</div>
+      </aside>
+    </div>
+  </div>
+
+  <section id="workflow">
+    <div class="shell">
+      <div class="section-head">
+        <h2>工作流</h2>
+        <p class="section-note">先算天花板，再分清瓶颈，最后用 A/B 抵抗噪声</p>
+      </div>
+      <ol class="flow">
+        <li>
+          <div class="num">01 / PROBE</div>
+          <h3>环境探测</h3>
+          <p>读取 GGUF 元数据与硬件带宽，判定 MoE、MTP 头、KV 预算和最大可用上下文。</p>
+          <span class="tag">inspect_model.py</span>
+        </li>
+        <li>
+          <div class="num">02 / SWEEP</div>
+          <h3>单轴扫描</h3>
+          <p>用 llama bench 一次只动一个参数轴，先筛出真实杠杆，再做组合迭代搜索。</p>
+          <span class="tag">iterative_tune.py</span>
+        </li>
+        <li>
+          <div class="num">03 / VERIFY</div>
+          <h3>服务级验证</h3>
+          <p>固定 seed 起 llama-server 实测；接近的候选交替 A/B 复现，3% 以下判为噪声。</p>
+          <span class="tag">serve_bench · ab_test</span>
+        </li>
+        <li>
+          <div class="num">04 / REPORT</div>
+          <h3>交付报告</h3>
+          <p>输出可直接复制的启动命令与 HTML 报告，注明口径、显存代价和适用边界。</p>
+          <span class="tag">build_report_spec.py</span>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="reports">
+    <div class="shell">
+      <div class="section-head">
+        <h2>实测报告</h2>
+        <p class="section-note">2 份静态快照 · BENCH DATE 2026-11-30 · RTX 4060 Ti 16GB / i5-13600KF</p>
+      </div>
+      <div class="reports">
+        <a class="report" href="./docs/Qwen3.8-4B-Q8_0-report.html">
+          <div class="report-meta"><span>REPORT 01</span><span>2026-11-30</span></div>
+          <h3>Qwen3.8-4B-Q8_0</h3>
+          <p class="scope">128K 生成调优 · draft-mtp n2 · q8_0 KV</p>
+          <div class="metric"><b>68.79</b><span>t/s @ 短 prompt · 最终命令复测</span></div>
+          <ul class="facts">
+            <li>MTP n2 <strong>+48.5%</strong></li>
+            <li>128K vs 32K <strong>TIE</strong></li>
+            <li>峰值显存 <strong>11,636 MiB</strong></li>
+            <li>无投机达成率 <strong>74.9%</strong></li>
+          </ul>
+          <p>带宽达成率 74.9%，参数层仍有空间；同批次对照确认 MTP n2 为有效杠杆，n3 相对 n2 仅 +1.7%，按噪声判 TIE。q4_0 KV 更慢且显存收益有限，未采用。</p>
+          <div class="report-cta"><b>打开完整报告</b><span>→</span></div>
+        </a>
+
+        <a class="report" href="./docs/Qwythos-9B-v2-MTP-Q8_0-report.html">
+          <div class="report-meta"><span>REPORT 02</span><span>2026-11-30</span></div>
+          <h3>Qwythos-9B-v2-MTP-Q8_0</h3>
+          <p class="scope">37 项参数覆盖 · 9B Q8_0 · nextn(MTP) / mmproj</p>
+          <div class="metric"><b>49.44</b><span>t/s @ 32K · MTP n2 生成</span></div>
+          <ul class="facts">
+            <li>无投机基线 <strong>29.41 t/s</strong></li>
+            <li>MTP n2 <strong>+68.1%</strong></li>
+            <li>接受率 <strong>0.520</strong></li>
+            <li>带宽墙 <strong>28.6 t/s</strong></li>
+          </ul>
+          <p>无投机实测已贴带宽墙，逐轴扫描大多落在噪声区间，投机解码是唯一大杠杆。FlashAttention 与 q8_0 KV 按显存与稳定性取值，不因生成速度打平而关闭。</p>
+          <div class="report-cta"><b>打开完整报告</b><span>→</span></div>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <section id="install">
+    <div class="shell">
+      <div class="section-head">
+        <h2>安装</h2>
+        <p class="section-note">从 GitHub main 分支 README.md 同步</p>
+      </div>
+      <div class="install-grid">
+        <div class="install-copy">
+          <h3>两条路径，同一个 Skill</h3>
+          <p>官方 CLI 覆盖主流 Agent；本仓库安装器额外支持 DeepSeek Harness 与 WorkBuddy，并可按工程级 / 用户级、复制 / 软链接灵活安装。</p>
+          <a href="https://github.com/yezihack/llama-tune-skill#快速安装">查看 README 全部参数 →</a>
+        </div>
+        <div>
+          <div class="tabs" role="tablist" aria-label="安装方式">
+            <button class="tab" id="tab-official" role="tab" aria-selected="true" aria-controls="panel-official" data-tab="official">官方 skills CLI</button>
+            <button class="tab" id="tab-repo" role="tab" aria-selected="false" aria-controls="panel-repo" data-tab="repo" tabindex="-1">本仓库安装器</button>
+          </div>
+          <div class="code-panel" id="panel-official" role="tabpanel" aria-labelledby="tab-official">
+            <div class="code-head"><span>BASH · 推荐</span><button class="copy-btn" type="button" data-copy="official">复制</button></div>
+            <pre><code id="code-official">npx -y skills add yezihack/llama-tune-skill --skill llama-tune
+
+<span class="code-comment"># 指定平台与作用域</span>
+npx -y skills add https://github.com/yezihack/llama-tune-skill \
+  --skill llama-tune -a claude-code -a codebuddy -a codex
+
+<span class="code-comment"># 用户级安装（跨工程）</span>
+npx -y skills add yezihack/llama-tune-skill --skill llama-tune -g
+
+<span class="code-comment"># 临时调用，不落盘</span>
+npx -y skills use "yezihack/llama-tune-skill" --skill llama-tune</code></pre>
+          </div>
+          <div class="code-panel" id="panel-repo" role="tabpanel" aria-labelledby="tab-repo" hidden>
+            <div class="code-head"><span>BASH · 扩展平台</span><button class="copy-btn" type="button" data-copy="repo">复制</button></div>
+            <pre><code id="code-repo">npx -y github:yezihack/llama-tune-skill add \
+  -a claude-code,codex,codebuddy,dsh,workbuddy,workbuddy-ai
+
+<span class="code-comment"># 用户级安装到所有已检测平台（先预演）</span>
+npx -y github:yezihack/llama-tune-skill add --all -g --dry-run
+
+<span class="code-comment"># 本地仓库运行</span>
+node bin/llama-tune-skills.mjs add -a dsh,workbuddy --project ./my-project
+
+<span class="code-comment"># 查看平台 ID、检测状态与目标路径</span>
+node bin/llama-tune-skills.mjs list</code></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="platforms">
+    <div class="shell">
+      <div class="section-head">
+        <h2>支持平台</h2>
+        <p class="section-note">21 个平台 ID · 安装后重启或刷新 Agent 会话</p>
+      </div>
+      <ul class="platforms">
+        <li>universal <span>.agents</span></li>
+        <li>claude-code <span>.claude</span></li>
+        <li>codex <span>.codex</span></li>
+        <li>cursor <span>.cursor</span></li>
+        <li>gemini-cli <span>.gemini</span></li>
+        <li>github-copilot <span>.copilot</span></li>
+        <li>opencode <span>XDG</span></li>
+        <li>cline <span>~/.agents</span></li>
+        <li>roo <span>.roo</span></li>
+        <li>windsurf <span>.windsurf</span></li>
+        <li>qwen-code <span>.qwen</span></li>
+        <li>lingma <span>.lingma</span></li>
+        <li>kimi-code-cli <span>~/.agents</span></li>
+        <li>antigravity <span>.gemini/config</span></li>
+        <li>trae <span>.trae</span></li>
+        <li>continue <span>.continue</span></li>
+        <li>augment <span>.augment</span></li>
+        <li>goose <span>XDG</span></li>
+        <li>junie <span>.junie</span></li>
+        <li>codebuddy <span>.codebuddy</span></li>
+        <li>dsh / workbuddy / workbuddy-ai <span>仓库安装器</span></li>
+      </ul>
+      <p class="platform-note">别名：<code>deepseek</code> / <code>deepseek-harness</code> → <code>dsh</code>，<code>wb</code> → <code>workbuddy</code>，<code>wb-ai</code> → <code>workbuddy-ai</code>。未列出的平台仍可用官方 CLI 的 <code>-a &lt;agent-id&gt;</code>。</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="shell">
+    <span>llama-tune-skill · GitHub Pages · Docs synced from main @ 2026-12-01</span>
+    <span><a href="https://github.com/yezihack/llama-tune-skill">仓库</a> · <a href="https://github.com/yezihack/llama-tune-skill/blob/main/README.md">README</a> · <a href="https://github.com/yezihack/llama-tune-skill/blob/main/.github/workflows/static.yml">static.yml</a></span>
+  </div>
+</footer>
+
+<script>
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
+  var panels = {official:document.getElementById('panel-official'), repo:document.getElementById('panel-repo')};
+
+  function activate(name, focus){
+    tabs.forEach(function(tab){
+      var on = tab.dataset.tab === name;
+      tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      tab.tabIndex = on ? 0 : -1;
+      if(on && focus) tab.focus();
+    });
+    Object.keys(panels).forEach(function(key){ panels[key].hidden = key !== name; });
+  }
+
+  tabs.forEach(function(tab, i){
+    tab.addEventListener('click', function(){ activate(tab.dataset.tab); });
+    tab.addEventListener('keydown', function(e){
+      if(e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      var next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+      activate(next.dataset.tab, true);
+    });
+  });
+
+  document.querySelectorAll('.copy-btn').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var text = document.getElementById('code-' + btn.dataset.copy).innerText;
+      function done(){ var old = btn.textContent; btn.textContent = '已复制'; setTimeout(function(){ btn.textContent = old; }, 1600); }
+      if(navigator.clipboard && window.isSecureContext){ navigator.clipboard.writeText(text).then(done); return; }
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try{ document.execCommand('copy'); done(); } finally { document.body.removeChild(ta); }
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -124,7 +124,12 @@ SERVER_GROUP_ALIASES = {
 }
 
 
-def verdict_for(key, axis_map, probes, groups, globals_):
+def verdict_for(key, axis_map, probes, groups, globals_, ctx_probe=None):
+    if key == "ctx" and ctx_probe and ctx_probe.get("trials"):
+        return ("已实测·上下文探测",
+                "max %s / best %s tokens，%d 档"
+                % (ctx_probe.get("max_ctx"), ctx_probe.get("best_ctx"),
+                   len(ctx_probe["trials"])))
     for gname in SERVER_GROUP_ALIASES.get(key, ()):
         if groups.get(gname):
             return "已实测·服务级", "%d 档" % len(groups[gname])
@@ -239,6 +244,8 @@ def main():
     ap.add_argument("--out", default="report-spec.json")
     ap.add_argument("--final-json", help="JSON overrides for the final command")
     ap.add_argument("--coverage", help="JSON override for the COVERAGE list")
+    ap.add_argument("--ctx-probe", default="ctx-probe.json",
+                    help="summary from serve_bench.py --probe-context")
     ap.add_argument("--check", action="store_true",
                     help="print acceptance issues and exit non-zero on failure")
     a = ap.parse_args()
@@ -259,6 +266,12 @@ def main():
     if a.final_json:
         with open(a.final_json, "r", encoding="utf-8") as f:
             final.update(json.load(f))
+    ctx_probe = load_json(P(a.ctx_probe), {}) or {}
+    if not isinstance(ctx_probe, dict):
+        ctx_probe = {}
+    if str(final.get("c", "")).strip().lower() in ("auto", "", "none"):
+        chosen_ctx = ctx_probe.get("best_ctx") or ctx_probe.get("max_ctx")
+        final["c"] = str(chosen_ctx) if chosen_ctx else DEFAULT_FINAL["c"]
 
     bench = load_jsonl(P("results/stages.jsonl"))
     supp = load_jsonl(P("results-supplement/stages.jsonl"))
@@ -289,7 +302,8 @@ def main():
 
     cov_rows = []
     for cat, param, alias, level, key, note in cov:
-        status, detail = verdict_for(key, axis_map, probes, groups, globals_)
+        status, detail = verdict_for(key, axis_map, probes, groups,
+                                     globals_, ctx_probe)
         cov_rows.append([cat, param, alias, level, status, detail, note or "—"])
 
     axis_rows = []
@@ -318,6 +332,8 @@ def main():
     # Feed only the flag groups (no Windows paths) so shlex stays clean.
     flag_str = " ".join(x for _, g in launch.get("groups", []) for x in g)
     errors, warnings = check_legality(flag_str)
+    if ctx_probe.get("best_ctx") and str(final["c"]) == str(ctx_probe["best_ctx"]):
+        warnings = [w for w in warnings if "may exceed the KV budget" not in w]
     tables = [
         {"id": "coverage", "h2": "参数覆盖矩阵（验收表）",
          "head": ["类别", "参数", "简写", "测试层级", "状态", "判定/幅度", "备注"],
@@ -338,6 +354,24 @@ def main():
                    "采纳 " + str(v.get("winner")) if v.get("adopted") else "无差异"]
                   for k, v in globals_.items()]},
     ]
+    if ctx_probe.get("trials"):
+        ctx_rows = []
+        for r in ctx_probe["trials"]:
+            ctx_rows.append([
+                r.get("ctx"), "OK" if r.get("ok") else "FAIL",
+                r.get("reported_ctx") or "—", r.get("prompt_tokens") or "—",
+                r.get("tg") if r.get("tg") is not None else "—",
+                r.get("pp") if r.get("pp") is not None else "—",
+                r.get("vram_mib") or "—",
+                str(r.get("error") or r.get("warning") or "—")[:80]])
+        tables.append({
+            "id": "ctx-probe", "h2": "上下文上限探测（近满 prompt）",
+            "head": ["-c", "结果", "服务上报 n_ctx", "实测 prompt tokens",
+                     "生成 t/s", "预填充 t/s", "显存峰值 MiB", "备注"],
+            "rows": ctx_rows,
+            "note": ("max_ctx=%s / best_ctx=%s；best_ctx 取 tg 与最优差 <3%% "
+                     "且显存余量达标的最大档。"
+                     % (ctx_probe.get("max_ctx"), ctx_probe.get("best_ctx")))})
     for g in ("ctx", "kv", "tb", "np", "bu", "fa", "lm", "affinity",
               "warmup", "poll", "fit"):
         if groups.get(g):
@@ -387,6 +421,15 @@ def main():
     }
     if ab.get("combined"):
         spec["verdict"]["items"].append(ab["combined"]["conclusion"])
+    if ctx_probe.get("trials"):
+        max_ctx = ctx_probe.get("max_ctx")
+        best_ctx = ctx_probe.get("best_ctx")
+        spec["readout"]["dl"].insert(
+            1, ["上下文探测", "max %s / best %s tokens" % (max_ctx, best_ctx)])
+        spec["verdict"]["items"].insert(
+            0, "上下文：近满 prompt 服务级探测 max %s tokens，"
+               "交付 -c %s（tg 3%% 阈值 + 显存余量内取最大）"
+               % (max_ctx, final["c"]))
 
     out_path = P(a.out)
     with open(out_path, "w", encoding="utf-8") as f:

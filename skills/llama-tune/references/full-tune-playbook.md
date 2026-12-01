@@ -38,7 +38,9 @@
 
 | 文件 | 生产者 | 消费者 | 关键字段 |
 |---|---|---|---|
-| `config.json` | 手工（复制模板改路径） | 所有编排脚本 | `exe_server` `exe_bench` `model` `mmproj` `base` `port` |
+| `config.json` | 手工（复制模板改路径） | 所有编排脚本 | `exe_server` `exe_bench` `model` `mmproj` `base` `port`，`final.c=auto` |
+| `ctx-trials.jsonl` | `serve_bench.py --probe-context` | 排错 / 报告 | `ctx` `ok` `reported_ctx` `prompt_tokens` `tg` `pp` `vram_mib` |
+| `ctx-probe.json` | `serve_bench.py --probe-context` | `server_stages.py` / `build_report_spec.py` | `max_ctx` `best_ctx` `trials[]` |
 | `plan.json` | 手工/模板 | `iterative_tune.py` | `exe` `model` `base` `p` `n` `r` `passes` `stages[]` |
 | `results/stages.jsonl` | `iterative_tune.py` | `build_report_spec.py` | `axis` `values` `metrics.{pp,tg}.means` `verdict` `chosen` |
 | `results/summary.json` | `iterative_tune.py` | `make_supplement.py` | `final_base` `elapsed_sec` |
@@ -65,14 +67,15 @@
 ```bash
 nvidia-smi --query-gpu=name,memory.total,clocks.mem --format=csv
 llama --version                                     # Windows 用 llama.exe
-python scripts/inspect_model.py <model-or-dir>      # dense / MoE / nextn(MTP) 头 / 层数
+python scripts/inspect_model.py <model-or-dir> --parallel 1   # dense/MoE/MTP/层数 + model max ctx + KV cap
 llama bench --help  | grep -iE "load-mode|mul-mat-q|no-warmup|fit|poll|cpu-mask"
 llama server --help | grep -iE "threads-batch|parallel|fit|spec-type|cpu-range"
 ```
 平台差异与自动安装见 `SKILL.md` 「环境」一节；检测不到 llama 时脚本会自动运行
 `curl -LsSf https://llama.app/install.sh | sh` 或
 `irm https://llama.app/install.ps1 | iex`。
-产物：一段环境摘要（GPU 型号/带宽、CPU 核数、build 版本、模型架构与体积）。
+产物：一段环境摘要（GPU 型号/带宽、CPU 核数、build 版本、模型架构与体积、
+`model max ctx`、各 KV 精度的理论 cap）。
 闸口：算出理论天花板 `带宽 ÷ 权重体积`；`inspect_model.py` 判定 MoE 则 S4 必跑。
 
 ### S1 · 覆盖矩阵 + 参数探针
@@ -109,15 +112,29 @@ python scripts/iterative_tune.py --plan plan-supplement.json --out-dir results-s
 注意先判 M0 前提：模型装得下显存时 `-ncmoe` 是纯负担。
 
 ### S5 · 服务级固定种子验证
+
+S5a · 先探测上下文（不可跳过）：
+
 ```bash
+python scripts/serve_bench.py --exe llama --model <model-or-dir> \
+  --base "<clean base without -c>" --probe-context \
+  --ctx-max <model max ctx> --ctx-min 4096 --ctx-align 1024 \
+  --out ctx-trials.jsonl --ctx-out ctx-probe.json
 python scripts/server_stages.py --config config.json \
-  --stages server-stages.json --out server-results.jsonl --logdir server-logs/
+  --stages server-stages.json --out server-results.jsonl --logdir server-logs/ \
+  --ctx-probe ctx-probe.json
 ```
-测 bench 无对应参数的轴：`-tb` `-np` `-c` `-Cr` `-fa` KV `-b/-ub` `-lm` `--poll`
-`--no-warmup` `--fit` `--spec-*` 以及 server 侧 probe。**一次只跑一个实例**。
-每档 `rounds=1~2`、`n_predict=96~256`，本次 41 档约 15 分钟。
+
+`server_stages.py` 会把 `ctx-probe.json` 的 `best_ctx` 强制写进每一档的 `-c`
+（包括模板里写死的 `ctx-8192/32768/65536`），保证 KV 与显存口径和最终命令一致。
+要手动覆盖用 `--force-ctx N`。测 bench 无对应参数的轴：`-tb` `-np` `-c` `-Cr`
+`-fa` KV `-b/-ub` `-lm` `--poll` `--no-warmup` `--fit` `--spec-*` 以及 server
+侧 probe。**一次只跑一个实例**。每档 `rounds=1~2`、`n_predict=96~256`，
+本次 41 档约 15 分钟。
 
 闸口：
+- `ctx-probe.json` 已产出 `max_ctx` / `best_ctx`；`server-results.jsonl` 每档
+  `ctx_override` 与交付 `-c` 一致（未传 `--ctx-probe` 时此项改为手工核对）。
 - 每档都要有紧邻对照组（如 `--spec-type none`），**增益用同批次对照算**；
 - 记录 `vram_mib` 与 `accept`，KV 精度按显存公式而非短 prompt 峰值取值；
 - 若中途出现整体漂移，报告里同时列「同批次对照」与「独立基线（sanity check）」。
@@ -164,7 +181,8 @@ python scripts/make_launchers.py --spec report-spec.json --out-dir .
 `python` 留空表示用当前解释器（`sys.executable`），避免 Windows/Linux 的
 `python` / `python3` 命名差异。`exe_*` 用统一 `llama` CLI（Windows 为 `llama.exe`），
 也可填绝对路径或独立 `llama-server` / `llama-bench`；缺失时自动安装。`mmproj` 可省略；若测量时加载了
-mmproj，交付命令也要带，否则显存口径不一致。
+mmproj，交付命令也要带，否则显存口径不一致。`final.c` 写 `"auto"` 时，
+`build_report_spec.py` 自动采用 `ctx-probe.json` 的 `best_ctx`；写成具体数字则覆盖 auto。
 
 ### `server-stages.json`
 ```json
@@ -191,6 +209,7 @@ mmproj，交付命令也要带，否则显存口径不一致。
 
 | 坑 | 正确做法 |
 |---|---|
+| 把 `-c 32768` 当通用值 | GGUF `context_length` 定硬上限，`serve_bench --probe-context` 定 `max_ctx`/`best_ctx`，所有服务级阶段用同一个 `-c` |
 | 跨批次漂移（本次约 6%）伪装成 REAL 增益 | 看每轴绝对基线是否随阶段号单调漂移；增益用同批次对照 |
 | 固定种子 + 重复 prompt 喂出 `ngram-cache` 假收益 | 从「最佳配置」候选中剔除，只在表里展示 |
 | `spec` 表与 A/B 的绝对 t/s 差一截 | 服务级 `n_predict=96`、A/B 默认 `300`；**两组绝对值不可比**，只有同批次内 A/B 差值有意义，写进页脚 |
@@ -205,6 +224,8 @@ mmproj，交付命令也要带，否则显存口径不一致。
 ## 5. 验收清单（交付前逐条打勾）
 
 - [ ] 覆盖矩阵 `未覆盖 == 0`；每项有「已实测 / 不适用 / 构建不支持 / 仅服务级」之一
+- [ ] `ctx-probe.json` / `ctx-trials.jsonl` 存在，`max_ctx` / `best_ctx` 非空
+- [ ] `server-results.jsonl` 每档 `ctx_override` == 交付 `-c` == 启动脚本 `-c`
 - [ ] 主扫描、补充扫描、服务级、A/B 的 JSONL 全部存在且非空
 - [ ] `final_base` 取自 **补充** summary（已剔除非法 flag）
 - [ ] 组合合法性闸通过：`-ub ≤ -b`、`-ngl ≤ 层数`、单卡 `-mg 0`、`-np × ctx` 不超预算

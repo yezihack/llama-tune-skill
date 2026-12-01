@@ -9,6 +9,7 @@ Usage:  python inspect_model.py path/to/model.gguf
 import glob
 import os
 import struct
+import subprocess
 import sys
 
 WANT = ("block_count", "head_count", "head_count_kv", "key_length", "value_length",
@@ -92,7 +93,21 @@ def read_gguf_kv(path):
     return kv, nextn
 
 
-def main(path):
+def _free_vram():
+    """Return (total, free) MiB from nvidia-smi, or (None, None)."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total,memory.free",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5).stdout or ""
+        line = out.strip().splitlines()[0]
+        total, free = [float(x.strip()) for x in line.split(",")[:2]]
+        return total, free
+    except Exception:
+        return None, None
+
+
+def main(path, free_vram_mib=None, reserve_mib=1024, parallel=1):
     path = resolve_model(path)
     print("model file        : %s" % path)
     print("file size         : %.2f GiB" % (os.path.getsize(path) / 1024**3))
@@ -110,6 +125,12 @@ def main(path):
             print("%-18s: %s" % (s, v))
     print("nextn tensors     : %d" % nextn)
 
+    max_ctx = get("context_length") or get("max_position_embeddings")
+    if max_ctx:
+        print("model max ctx     : %s tokens (hard cap from GGUF metadata)" % max_ctx)
+    else:
+        print("model max ctx     : unknown - probe with serve_bench --probe-context")
+
     blocks = get("block_count")
     kvh = get("head_count_kv")
     kl, vl = get("key_length"), get("value_length")
@@ -120,15 +141,39 @@ def main(path):
         print("\nKV layers        : %d (block_count %d - nextn %d)"
               % (main, blocks, blocks - main))
         print("KV per token     : %d elements" % elem)
+        free = free_vram_mib
+        if free is None:
+            _, free = _free_vram()
+        weight_mib = os.path.getsize(path) / 1024**2
+        budget_mib = (None if free is None else
+                      max(0.0, float(free) - float(reserve_mib) - weight_mib))
+        print("\nKV budget         : free %s - reserve %.0f - weights %.0f = %s MiB (np=%d)"
+              % ("?" if free is None else "%.0f" % free, reserve_mib, weight_mib,
+                 "?" if budget_mib is None else "%.0f" % budget_mib, parallel))
         for name, b in (("f16", 2.0), ("q8_0", 34 / 32), ("q4_0", 18 / 32)):
             kib = elem * b / 1024
-            print("  %-5s %7.1f KiB/token   -> 32K ctx = %5.2f GiB"
-                  % (name, kib, kib * 32768 / 1024 / 1024))
+            cap = int(budget_mib * 1024 / (kib * max(1, parallel))) if budget_mib else 0
+            if max_ctx:
+                cap = min(cap, int(max_ctx)) if cap else int(max_ctx)
+            print("  %-5s %7.1f KiB/token   32K %5.2f GiB  max-ctx %5.2f GiB  cap %s tokens"
+                  % (name, kib, kib * 32768 / 1024 / 1024,
+                     kib * int(max_ctx) / 1024 / 1024 if max_ctx else 0,
+                     cap or "?"))
+        print("  cap is theoretical (GGUF + VRAM); confirm with serve_bench --probe-context")
     print("\nMTP spec decoding: %s" % ("available (nextn head present)" if nextn
                                        else "NOT available - use ngram-simple or a draft model"))
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        sys.exit(__doc__)
-    main(sys.argv[1])
+    import argparse
+    ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    ap.add_argument("model", help=".gguf file or a directory containing one")
+    ap.add_argument("--free-vram-mib", type=float, default=None,
+                    help="VRAM available to llama in MiB (default: nvidia-smi free)")
+    ap.add_argument("--reserve-mib", type=float, default=1024,
+                    help="headroom for compute buffers / mmproj, default 1024")
+    ap.add_argument("--parallel", type=int, default=1,
+                    help="server slots sharing the KV budget, default 1")
+    a = ap.parse_args()
+    main(a.model, free_vram_mib=a.free_vram_mib,
+         reserve_mib=a.reserve_mib, parallel=a.parallel)

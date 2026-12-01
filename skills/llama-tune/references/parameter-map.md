@@ -62,6 +62,22 @@ KV/token = 2 × 层数 × KV 头数 × head_dim × 每元素字节
 32 层 / 4 KV 头 / 256 维 = 65,536 元素 → f16 128 KiB、q8_0 68 KiB、q4_0 36 KiB；
 32K 上下文分别 4.0 / 2.12 / 1.12 GiB。**速度打平时按显存取值**（铁律 8）。
 
+#### 2.1 `-c` 的最大可用值怎么定（不要写死 32K）
+
+两层上限，取小者：
+
+1. **模型硬上限**：GGUF `context_length`（`inspect_model.py` 的 `model max ctx`）。
+2. **显存/服务上限**：`inspect_model.py ... --parallel N` 给出理论 KV cap；
+   再用 `serve_bench.py --probe-context --ctx-max <model max ctx>` 真实起服务、
+   用 `/tokenize` 造近满 prompt 发请求，验证 `/props` 的 `n_ctx` 与实测
+   `prompt_tokens`。输出 `max_ctx`（最大通过档）和 `best_ctx`（tg 与最优差
+   <3%、显存余量达标的最大档）。
+
+交付 `-c` 默认取 `best_ctx`；仅当用户要求绝对最长时取 `max_ctx`。
+服务级其他轴也要用 `--ctx-probe ctx-probe.json` 强制到同一个 `-c`，否则
+KV 精度/显存结论会与最终命令口径不一致。`config.json` 里 `final.c=auto`
+即自动采用探测结果。
+
 ### 3. Batch 批处理（预填充）
 
 | 参数 | 简写 | 作用的物理量 | 幅度 | 层级 | 适用 |

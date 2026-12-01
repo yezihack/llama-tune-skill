@@ -1,6 +1,6 @@
 ---
 name: llama-tune
-description: Systematically tune llama.cpp / llama-server inference performance across the full parameter surface (GPU offload -ngl/-mg/-sm/-ts, KV -c/-ctk/-ctv/-np, batch -b/-ub, CPU -t/-tb/-C/-Cr/--numa/--poll, load -lm/--no-warmup, kernel --repack/-lzm/-nopo, auto-fit --fit, speculative --spec-*). Sweeps one axis with llama bench, then iterative coordinate-descent combination search; gates axes by hardware/build, verifies with fixed-seed server measurements, resolves close calls with alternating A/B, emits a tuned launch command plus HTML report. Handles MoE via -ncmoe (VMM overflow trap, expert allocation). Accepts model dir or .gguf; Windows/Linux/macOS, auto-installs llama if missing. Use when asked to speed up / 提速 / 调优 / 优化 local GGUF inference, test all performance parameters, find best -ub -b -ngl -ncmoe -fa -ctk/-ctv -t values, tune a MoE model, or produce a tuned llama-server command with benchmark report.
+description: Systematically tune llama.cpp / llama-server inference performance across the full parameter surface (GPU offload -ngl/-mg/-sm/-ts, KV -c/-ctk/-ctv/-np, batch -b/-ub, CPU -t/-tb/-C/-Cr/--numa/--poll, load -lm/--no-warmup, kernel --repack/-lzm/-nopo, auto-fit --fit, speculative --spec-*). Probes max usable -c from GGUF context_length + near-full server prompts, uses best_ctx. Sweeps one axis with llama bench, then iterative coordinate-descent combination search; gates axes by hardware/build, verifies with fixed-seed server measurements, resolves close calls with alternating A/B, emits a tuned launch command plus HTML report. Handles MoE via -ncmoe (VMM overflow trap, expert allocation). Accepts model dir or .gguf; Windows/Linux/macOS, auto-installs llama if missing. Use when asked to speed up / 提速 / 调优 / 优化 local GGUF inference, 探测最大上下文 / 最优上下文, test all performance parameters, find best -ub -b -ngl -ncmoe -fa -ctk/-ctv -t values, tune a MoE model, or produce a tuned llama-server command with benchmark report.
 ---
 
 # llama.cpp 参数调优
@@ -52,6 +52,9 @@ description: Systematically tune llama.cpp / llama-server inference performance 
 8. **显存约束优先于纯速度判定**：KV 精度、量化档位常常在速度上是噪声（<3%），
    但决定 `-c` 能否与权重、mmproj 共存。速度打平时按显存/稳定性取值，
    并在报告里写明这是约束驱动而非速度驱动。
+9. **上下文按探测结果取，不写死 32K**：GGUF `context_length` 是硬上限，显存/KV
+   精度决定可用上限。先探测 `max_ctx`/`best_ctx` 再定 `-c`；固定 32K 会同时
+   漏掉 128K 模型的可用长度和 8K 模型的失败档。
 
 ## 流程
 
@@ -87,6 +90,40 @@ python scripts/iterative_tune.py --plan plan.json --out-dir results/   # 内置 
 
 🔴 CHECKPOINT：先写下环境摘要（GPU/带宽、CPU 核数、build 版本、模型架构与体积、
 是否 MoE）再继续。天花板公式、N/A 轴判定和 MoE 分支入口都依赖它；缺任一项则回到本步补齐。
+
+### 0b. 上下文上限探测（服务级测量之前）
+
+`inspect_model.py` 现在会输出 `model max ctx`（GGUF 硬上限）与按 KV 精度/显存
+预算算出的理论 `cap`。理论值只是初筛，必须再用真实服务验证：
+
+```bash
+python scripts/inspect_model.py <model.gguf 或目录> --parallel 1   # 读 model max ctx / KV cap
+python scripts/serve_bench.py --exe llama --model <model.gguf 或目录> \
+  --base "-ngl 999 -fa on -np 1 -t 8 -b 2048 -ub 512 -ctk q8_0 -ctv q8_0 --jinja" \
+  --probe-context --ctx-max <model max ctx> --ctx-min 4096 --ctx-align 1024 \
+  --ctx-headroom 64 --vram-limit-mib <可选：显存上限> \
+  --out ctx-trials.jsonl --ctx-out ctx-probe.json
+```
+
+探测逻辑：每档真实起一个 server，用 `/tokenize` 造接近 `-c` 的 prompt，发
+`n_predict=32` 的完整请求；记录 `/props` 上报的 `n_ctx`、实测 `prompt_tokens`、
+`tg` / `pp` / `vram_mib`。二分找最大通过档 `max_ctx`，再在 3% 吞吐阈值与
+90% 显存余量内取最大档 `best_ctx`。交付 `-c` 用 `best_ctx`；用户明确要求
+「绝对最长」时才用 `max_ctx`。
+
+后续所有服务级阶段必须接上同一个值，否则 KV/显存口径会漂移：
+
+```bash
+python scripts/server_stages.py --config config.json --stages server-stages.json \
+  --ctx-probe ctx-probe.json --out server-results.jsonl --logdir server-logs/
+```
+
+`config.json` 的 `final.c` 设为 `"auto"`，`build_report_spec.py` 会自动采用
+`ctx-probe.json` 的 `best_ctx` 并在报告里生成上下文探测表。显式给数字则覆盖 auto。
+
+🔴 CHECKPOINT：记录 `model max ctx` / `max_ctx` / `best_ctx` / `prompt_tokens` /
+`vram_mib` 五项；`best_ctx` 未定不得进入第 3 步服务级实测。探测全失败时先降
+KV 精度或加 `--vram-limit-mib`，不要用未经验证的 `-c` 硬跑。
 
 ### 1. 算天花板，决定要不要调
 
@@ -456,12 +493,15 @@ schema 用 `python scripts/make_report.py --spec-example` 查看。
   完整实测（ncmoe 曲线、32K 拐点、mlock、评论区情报核对），MoE 案例标定
 - `scripts/iterative_tune.py` — 坐标下降式迭代组合搜索（sweep / global / probe 三类阶段）
 - `scripts/sweep.py` — 单轴扫描，结构化 JSONL 解析 + pp/tg 分指标判定
-- `scripts/serve_bench.py` — 服务级固定种子测量（预热、显存峰值、接受率、端口预检）
+- `scripts/serve_bench.py` — 服务级固定种子测量 + `--probe-context` 满上下文探测
+  （`/props` 上报 n_ctx、`/tokenize` 造近满 prompt、`max_ctx`/`best_ctx`、显存峰值）
 - `scripts/ab_test.py` — 交替 A B / B A 定论（3% 判据、TIE / NOISE 判定）
-- `scripts/server_stages.py` — 服务级多档驱动，读 `config.json` + 档位清单，逐档起停服务
+- `scripts/server_stages.py` — 服务级多档驱动，读 `config.json` + 档位清单，逐档起停服务；
+  `--ctx-probe` / `--force-ctx` 把所有阶段强制到探测出的 `-c`
 - `scripts/make_supplement.py` — 强制修回非法 flag + 生成污染轴重跑计划（含 MoE 计划）
 - `scripts/run_ab.py` — 从服务级结果自动挑 top2、按 3–8% 触发交替 A/B
-- `scripts/build_report_spec.py` — 报告 spec 骨架：覆盖矩阵状态推导、合法性闸、launch 块
+- `scripts/build_report_spec.py` — 报告 spec 骨架：覆盖矩阵状态推导、合法性闸、launch 块；
+  `final.c=auto` 时采用 `ctx-probe.json` 的 `best_ctx` 并输出上下文探测表
 - `scripts/llama_env.py` — 跨平台可执行文件解析（`.exe` 后缀 / 统一 CLI 子命令）+ 缺失时自动安装
 - `scripts/make_launchers.py` — 从 `launch` 块同源生成 `.bat` / `.ps1` / `.sh`
 - `scripts/make_report.py` — 统一 HTML 报告渲染（纯 SVG 图表，无外部依赖）
